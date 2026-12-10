@@ -1,0 +1,226 @@
+{
+  "models": [
+    {
+      "model_id": "unified-portal-iris-classifier",
+      "name": "Iris Classifier (KServe V2)",
+      "version": "v1",
+      "environment": "Production",
+      "runtime": "KServe sklearnserver",
+      "status": "Ready for Deployment",
+      "artifact_uri": "gs://mlops-prod-artifacts/iris-classifier/v1/model.pkl",
+      "features": [
+        {
+          "name": "sepal_length_cm",
+          "default": 5.1,
+          "selected": true
+        },
+        {
+          "name": "sepal_width_cm",
+          "default": 3.5,
+          "selected": true
+        },
+        {
+          "name": "petal_length_cm",
+          "default": 1.4,
+          "selected": true
+        },
+        {
+          "name": "petal_width_cm",
+          "default": 0.2,
+          "selected": true
+        }
+      ],
+      "class_labels": {
+        "0": "setosa",
+        "1": "versicolor",
+        "2": "virginica"
+      }
+    },
+    {
+      "model_id": "risk-model-v3",
+      "name": "risk-model-v3",
+      "version": "v3",
+      "environment": "Production",
+      "runtime": "KServe sklearnserver",
+      "status": "Deployed (Production)",
+      "artifact_uri": "gs://mlops-prod-artifacts/risk-model/v3/model.pkl",
+      "features": [
+        {
+          "name": "credit_score",
+          "default": 710.0,
+          "selected": true
+        },
+        {
+          "name": "debt_to_income",
+          "default": 0.28,
+          "selected": true
+        },
+        {
+          "name": "tenure_months",
+          "default": 36.0,
+          "selected": true
+        }
+      ],
+      "class_labels": {
+        "0": "Low Risk",
+        "1": "High Risk"
+      }
+    }
+  ],
+  "deployments": [
+    {
+      "deployment_id": "dep-risk-model-v3-c502b0",
+      "model_id": "risk-model-v3",
+      "model_name": "risk-model-v3",
+      "environment": "Production",
+      "target_runtime": "KServe (Kubernetes)",
+      "endpoint_url": "http://127.0.0.1:8080",
+      "kserve_model_name": "risk-model-v3",
+      "status": "Deployed (Endpoint Pending)",
+      "replicas": 1,
+      "updated_at": "2026-12-08T10:14:54.712366+00:00"
+    },
+    {
+      "deployment_id": "dep-iris-prod-01",
+      "model_id": "unified-portal-iris-classifier",
+      "model_name": "Iris Classifier (KServe V2)",
+      "environment": "Production",
+      "target_runtime": "KServe (Kubernetes)",
+      "endpoint_url": "http://127.0.0.1:8080",
+      "kserve_model_name": "unified-portal-iris-classifier",
+      "status": "Healthy",
+      "replicas": 1,
+      "updated_at": "2026-12-08T09:00:00Z"
+    }
+  ],
+  "inference_events": [
+    {
+      "event_id": "inf-b60e9df3",
+      "deployment_id": "dep-iris-prod-01",
+      "model_id": "unified-portal-iris-classifier",
+      "source": "kserve-v2",
+      "features_used": [
+        "sepal_length_cm",
+        "sepal_width_cm",
+        "petal_length_cm",
+        "petal_width_cm"
+      ],
+      "values": [
+        5.1,
+        3.5,
+        1.4,
+        0.2
+      ],
+      "prediction": [
+        0
+      ],
+      "mapped_labels": [
+        "setosa"
+      ],
+      "latency_ms": 280.24,
+      "timestamp": "2026-12-08T10:33:14.471832+00:00"
+    },
+    {
+      "event_id": "inf-1b753d5a",
+      "deployment_id": "dep-risk-model-v3-c502b0",
+      "model_id": "risk-model-v3",
+      "source": "portal-endpoint-sim",
+      "features_used": [
+        "sepal_length_cm",
+        "sepal_width_cm",
+        "petal_length_cm",
+        "petal_width_cm"
+      ],
+      "values": [
+        5.1,
+        3.5,
+        1.4,
+        0.2
+      ],
+      "prediction": [
+        0
+      ],
+      "mapped_labels": [
+        "Low Risk"
+      ],
+      "latency_ms": 0.0,
+      "timestamp": "2026-12-08T10:30:01.249571+00:00"
+    },
+    {
+      "event_id": "inf-ddb7a6d6",
+      "deployment_id": "dep-risk-model-v3-c502b0",
+      "model_id": "risk-model-v3",
+      "source": "portal-endpoint-sim",
+      "features_used": [
+        "sepal_length_cm",
+        "sepal_width_cm",
+        "petal_length_cm",
+        "petal_width_cm"
+      ],
+      "values": [
+        5.1,
+        3.5,
+        1.4,
+        0.2
+      ],
+      "prediction": [
+        0
+      ],
+      "mapped_labels": [
+        "Low Risk"
+      ],
+      "latency_ms": 0.0,
+      "timestamp": "2026-12-08T10:29:58.706483+00:00"
+    },
+    {
+      "event_id": "inf-be428742",
+      "deployment_id": "dep-risk-model-v3-c502b0",
+      "model_id": "risk-model-v3",
+      "source": "portal-endpoint-sim",
+      "features_used": [
+        "credit_score",
+        "debt_to_income",
+        "tenure_months"
+      ],
+      "values": [
+        710.0,
+        0.28,
+        36.0
+      ],
+      "prediction": [
+        1
+      ],
+      "mapped_labels": [
+        "High Risk"
+      ],
+      "latency_ms": 0.0,
+      "timestamp": "2026-12-08T10:14:55.195847+00:00"
+    },
+    {
+      "event_id": "inf-3a04bb24",
+      "deployment_id": "dep-iris-prod-01",
+      "model_id": "unified-portal-iris-classifier",
+      "source": "kserve-v2",
+      "features_used": [
+        "sepal_length_cm",
+        "sepal_width_cm",
+        "petal_length_cm",
+        "petal_width_cm"
+      ],
+      "values": [
+        5.1,
+        3.5,
+        1.4,
+        0.2
+      ],
+      "prediction": [
+        0
+      ],
+      "mapped_labels": [
+        "setosa"
+      ],
+      "latency_ms": 386.04,
+      "timestamp": "2026-12-08T09:23:20.469675+00:00"
+    }
+  ]
+}
