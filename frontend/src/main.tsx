@@ -1,5 +1,5 @@
-import { createDeployment, fetchDeployments, fetchObservability, runInference, type DeploymentRecord, type ObservabilityResponse } from './api/portalApi';
-import React, { useState } from 'react';
+import { createDeployment, fetchDeployments, fetchModels, fetchObservability, runInference, uploadModel, type DeploymentRecord, type ObservabilityResponse, type PortalModel } from './api/portalApi';
+import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -879,6 +879,64 @@ function ModelDeployment() {
     <div className="panel form-panel"><h2>5. Configure the Helm chart</h2><p>Define the versioned Helm chart and environment values used to install or upgrade the serving release in GKE. Helm manages Kubernetes resource templates; the chart should reference the approved Quay image digest and KServe serving configuration.</p><div className="form-grid"><label>Helm chart name<input value={helmChart} onChange={e=>setHelmChart(e.target.value)}/></label><label>Chart version<input value={helmChartVersion} onChange={e=>setHelmChartVersion(e.target.value)}/></label><label>Release name<input value={helmRelease} onChange={e=>setHelmRelease(e.target.value)}/></label><label>Environment values file<select value={helmValuesFile} onChange={e=>setHelmValuesFile(e.target.value)}>{['values-dev.yaml','values-staging.yaml','values-prod.yaml','values-canary.yaml'].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="grid2"><div className="subpanel"><h3>Chart contents</h3><ul><li>KServe InferenceService template</li><li>Image repository and immutable digest from Red Hat Quay</li><li>CPU, memory, replica and autoscaling values</li><li>Service account, secrets references and environment settings</li><li>Readiness/liveness probes and service routing</li></ul></div><div className="subpanel"><h3>Release controls</h3><ul><li>Pin chart and values-file versions</li><li>Review Helm diff before upgrade</li><li>Capture release revision and rollout status</li><li>Use helm rollback only through authorized release controls</li><li>Record chart version and release revision in PostgreSQL metadata</li></ul></div></div><p className="muted">Illustrative configuration only. This mock UI does not run Helm or connect to GKE. Store chart packages in the approved artifact repository; keep credentials in a secret manager, not in values files.</p></div>
     <div className="panel form-panel"><h2>6. Configure GKE target, resources and release approval</h2><div className="form-grid"><label>GKE cluster<select value={cluster} onChange={e=>setCluster(e.target.value)}>{['gke-ml-platform-dev','gke-ml-platform-staging','gke-ml-platform-prod'].map(x=><option key={x}>{x}</option>)}</select></label><label>Kubernetes namespace<input value={namespace} onChange={e=>setNamespace(e.target.value)}/></label><label>CPU request<select value={cpu} onChange={e=>setCpu(e.target.value)}>{['1','2','4','8'].map(x=><option key={x}>{x} vCPU</option>)}</select></label><label>Memory request<select value={memory} onChange={e=>setMemory(e.target.value)}>{['2Gi','4Gi','8Gi','16Gi'].map(x=><option key={x}>{x}</option>)}</select></label><label>Replica count<select value={replicas} onChange={e=>setReplicas(e.target.value)}>{['1','2','3','4','6'].map(x=><option key={x}>{x}</option>)}</select></label><label>Endpoint path<input value={endpoint} onChange={e=>setEndpoint(e.target.value)}/></label><label>Rollback target version<select value={rollback} onChange={e=>setRollback(e.target.value)}>{['risk-model v2','risk-model v1','fraud-detector v2','No rollback target selected'].map(x=><option key={x}>{x}</option>)}</select></label><label>Release approver<input value={approver} onChange={e=>setApprover(e.target.value)}/></label></div>
       <label className="check-row"><input type="checkbox" checked={approval} onChange={e=>setApproval(e.target.checked)}/> Mock release approval recorded for this deployment request</label><p className="muted">Production requires approval in this simulation. A real system must enforce identity, RBAC, environment policy, image-pull permissions, artifact access, resource quotas and security controls on the backend—not in frontend state.</p><button className="primary" onClick={() => { runPipeline(); void (async () => { try { const modelId = model.toLowerCase().includes("iris") ? "unified-portal-iris-classifier" : "risk-model-v3"; const created = await createDeployment({ model_id: modelId, environment: "Production", target_runtime: "KServe (Kubernetes)", endpoint_url: "http://127.0.0.1:8080", replicas: Number(replicas) || 1 }); localStorage.setItem("mlops_active_deployment_id", created.deployment.deployment_id); const obs = await fetchObservability(created.deployment.deployment_id); setLiveDeployBanner("Backend (8100): " + created.deployment.deployment_id + " (" + created.deployment.status + ") · Drift: " + obs.drift.status + " · RPS: " + obs.metrics.rps); } catch (e) { setLiveDeployBanner(e instanceof Error ? e.message : "Backend call failed"); } })(); }}><Play size={15}/> Run simulated Kubeflow deployment pipeline</button>{liveDeployBanner && <div className="notice" style={{ marginTop: 10 }}><b>Live Backend:</b> {liveDeployBanner}</div>}</div>
+    <div className="panel form-panel" id="register-artifact-panel">
+      <h2>6b. Register model artifact & feature schema (Backend 8100)</h2>
+      <p className="muted">Upload a serialized model artifact (.pkl / .joblib) with its ordered feature schema so it can be deployed and tested dynamically on the Inference Runtime page.</p>
+      <div className="form-grid">
+        <label>Registered model name<input id="reg-model-name" defaultValue="custom-classifier" /></label>
+        <label>Version<input id="reg-model-version" defaultValue="v1" /></label>
+        <label>Runtime<select id="reg-model-runtime" defaultValue="sklearn-pickle"><option value="sklearn-pickle">sklearn-pickle</option><option value="python-callable">python-callable</option><option value="kserve-v2">kserve-v2</option></select></label>
+        <label>Artifact file (.pkl / .joblib)<input id="reg-model-file" type="file" accept=".pkl,.joblib,.bin,application/octet-stream" /></label>
+      </div>
+      <div className="grid2">
+        <label>Feature schema JSON (list of names or objects)
+          <textarea id="reg-features-json" rows={4} style={{ width: "100%", fontFamily: "monospace" }} defaultValue='["sepal_length_cm", "sepal_width_cm", "petal_length_cm", "petal_width_cm"]' />
+        </label>
+        <label>Class labels JSON (optional map)
+          <textarea id="reg-labels-json" rows={4} style={{ width: "100%", fontFamily: "monospace" }} defaultValue='{"0": "Setosa", "1": "Versicolor", "2": "Virginica"}' />
+        </label>
+      </div>
+      <div className="actions">
+        <button className="primary" onClick={() => {
+          void (async () => {
+            try {
+              const nameEl = document.getElementById("reg-model-name") as HTMLInputElement | null;
+              const verEl = document.getElementById("reg-model-version") as HTMLInputElement | null;
+              const rtEl = document.getElementById("reg-model-runtime") as HTMLSelectElement | null;
+              const fileEl = document.getElementById("reg-model-file") as HTMLInputElement | null;
+              const featEl = document.getElementById("reg-features-json") as HTMLTextAreaElement | null;
+              const lblEl = document.getElementById("reg-labels-json") as HTMLTextAreaElement | null;
+              const chosenFile = fileEl?.files?.[0];
+              if (!chosenFile) {
+                setLiveDeployBanner("Select a model artifact file (.pkl / .joblib) before registering.");
+                return;
+              }
+              const uploaded = await uploadModel({
+                name: (nameEl?.value || "custom-model").trim(),
+                version: (verEl?.value || "v1").trim(),
+                environment: "Staging",
+                runtime: rtEl?.value || "sklearn-pickle",
+                featuresJson: featEl?.value || '["f1", "f2"]',
+                classLabelsJson: lblEl?.value || "{}",
+                file: chosenFile,
+              });
+              const created = await createDeployment({
+                model_id: uploaded.model.model_id,
+                environment: "Staging",
+                target_runtime: uploaded.model.runtime,
+                endpoint_url: "http://127.0.0.1:8080",
+                replicas: Number(replicas) || 1,
+              });
+              localStorage.setItem("mlops_active_deployment_id", created.deployment.deployment_id);
+              localStorage.setItem("mlops_selected_model_id", uploaded.model.model_id);
+              setLiveDeployBanner("Registered " + uploaded.model.model_id + " (" + uploaded.model.features.length + " features) -> Deployment " + created.deployment.deployment_id);
+            } catch (e) {
+              setLiveDeployBanner(e instanceof Error ? e.message : "Model upload failed");
+            }
+          })();
+        }}><Upload size={15}/> Upload & Register Model</button>
+      </div>
+    </div>
     <div className="panel"><h2>7. Deploy endpoint, then verify readiness and smoke test</h2><p className="muted">Step 6 is configured above. Steps 7–8 are simulated pipeline stages: a production pipeline would run the Helm release in GKE, wait for KServe readiness, then send a safe sample request and verify the response contract.</p><div className="cards compact-cards">{[['Stage 7 · Deploy','Helm upgrade/install → GKE → KServe','Pending until simulated pipeline run'],['Stage 8 · Verify','Readiness · liveness · sample inference · schema','Pending until simulated pipeline run']].map(x=><div className="card" key={x[0]}><small>{x[0]}</small><strong>{x[1]}</strong><span>{pipelineSteps.length?'Passed · simulated':x[2]}</span></div>)}</div></div>
     <div className="panel form-panel"><h2>8. Production prediction, feedback and baseline files</h2><p className="muted">Files are produced/collected during deployed inference and post-inference feedback, not by model promotion. Configure a durable object-storage location; do not rely on the serving pod's local filesystem.</p><div className="form-grid"><label>prediction.csv storage prefix<input defaultValue="gs://ml-platform-prod/predictions/risk-model-v3/" /></label><label>feedback.csv storage prefix<input defaultValue="gs://ml-platform-prod/feedback/risk-model-v3/" /></label><label>baseline.csv versioned prefix<input defaultValue="gs://ml-platform-reference/baselines/risk-model-v3/baseline-v003.csv" /></label><label>Prediction schema version<select defaultValue="prediction-schema-v1.2"><option>prediction-schema-v1.2</option><option>prediction-schema-v1.1</option><option>prediction-schema-v1.0</option></select></label><label>Feedback schema version<select defaultValue="feedback-schema-v1.0"><option>feedback-schema-v1.0</option><option>feedback-schema-v0.9</option></select></label><label>Baseline version<input defaultValue="baseline-v003 · approved reference window" /></label><label>Model version / run ID<input defaultValue="risk-model-v3 · RUN-MOCK-004" /></label><label>Deployment ID<input defaultValue="DEP-MOCK-003 · KFP-RUN-MOCK-019" /></label><label>Prediction retrieval cadence<select defaultValue="Hourly export"><option>Near-real-time append/stream</option><option>Hourly export</option><option>Daily batch export</option></select></label><label>Feedback join key<input defaultValue="prediction_id + request_timestamp" /></label></div><div className="cards compact-cards"><div className="card"><small>prediction.csv</small><strong>Inference-time events</strong><span>request_id, prediction_id, timestamp, model_version, deployment_id, prediction</span></div><div className="card"><small>feedback.csv</small><strong>Delayed outcomes</strong><span>prediction_id, observed_at, actual_label, feedback_source</span></div><div className="card"><small>baseline.csv</small><strong>Immutable reference</strong><span>Versioned dataset, schema, source window and approval metadata</span></div></div><div className="actions"><button className="secondary" onClick={()=>setRunMessage('Mock production export API preview: GET /api/deployments/DEP-MOCK-003/predictions?since=...&schema_version=prediction-schema-v1.2. No network request was made.')}>Preview prediction export API</button><button className="secondary" onClick={()=>setRunMessage('Mock file contract validated: prediction_id/request_id linkage, schema versions, model version and deployment ID are present in the illustrative contract. No files were read or written.')}>Validate file contract</button></div><p className="muted">PostgreSQL should store metadata and pointers (file URI, schema/version, model/run/deployment IDs, timestamps, checksum and retention status); CSV contents live in approved object storage. Example locations are illustrative and require environment/security approval.</p></div>
     <div className="panel"><h2>10. Deployment history and rollback preview</h2><div className="tableWrap"><table><thead><tr><th>ID</th><th>Model</th><th>Environment</th><th>Runtime / strategy</th><th>Endpoint</th><th>Status</th><th>Pipeline run</th><th>Rollback target</th><th>Updated</th></tr></thead><tbody>{deployments.map(d=><tr key={d.id}><td>{d.id}</td><td>{d.model}</td><td>{d.environment}</td><td>{d.runtime}</td><td>{d.endpoint}</td><td><span className="pill approved">{d.status}</span></td><td>{d.pipeline}</td><td>{d.rollback}</td><td>{d.updated}</td></tr>)}</tbody></table></div><div className="form-grid"><label>Deployment to inspect<select value={selectedHistory} onChange={e=>setSelectedHistory(e.target.value)}>{deployments.map(d=><option key={d.id} value={d.id}>{d.id} · {d.model}</option>)}</select></label><div className="field-action"><button className="secondary" onClick={rollbackSelected}><RotateCcw size={15}/> Preview rollback</button></div></div><p className="muted">A rollback preview only records the intended previous version. Real rollback must be an authorized operation, verify the prior endpoint's health, shift traffic safely and append an immutable audit event.</p></div>
@@ -887,58 +945,241 @@ function ModelDeployment() {
 }
 
 function ModelInference() {
-  const [endpoint,setEndpoint]=useState('/risk/score-canary'); const [model,setModel]=useState('risk-model v3'); const [request,setRequest]=useState('{\n  "customer_id": "C-10482",\n  "income": 84500,\n  "credit_score": 712,\n  "transaction_amount": 129.95,\n  "transaction_count_30d": 8\n}'); const [result,setResult]=useState<{ok:boolean;status:string;latency:string;response:string;message:string}|null>(null);
-  const [liveIrisOutput,setLiveIrisOutput]=useState<string>('');
-  const [liveIrisLogs,setLiveIrisLogs]=useState<string[]>([]);
-  const run=()=>{
-    if (model.toLowerCase().includes("iris")) {
-      void (async () => {
-        try {
-          let parsed: Record<string, unknown> = {};
-          try { parsed = JSON.parse(request); } catch { parsed = {}; }
-          const features: Record<string, number> = {
-            sepal_length_cm: Number(parsed.sepal_length_cm ?? parsed.sepal_length ?? 5.1),
-            sepal_width_cm: Number(parsed.sepal_width_cm ?? parsed.sepal_width ?? 3.5),
-            petal_length_cm: Number(parsed.petal_length_cm ?? parsed.petal_length ?? 1.4),
-            petal_width_cm: Number(parsed.petal_width_cm ?? parsed.petal_width ?? 0.2),
-          };
-          const deps = await fetchDeployments();
-          const irisDep = deps.find((d) =>
-            String(d.model_id).toLowerCase().includes("iris") ||
-            String(d.deployment_id).toLowerCase().includes("iris")
-          );
-          const depId = irisDep?.deployment_id || "dep-iris-prod-01";
-          localStorage.setItem("mlops_active_deployment_id", depId);
-          const inf = await runInference({
-            deployment_id: depId,
-            features,
-            selected_features: ["sepal_length_cm", "sepal_width_cm", "petal_length_cm", "petal_width_cm"],
-          });
-          const obs = await fetchObservability(depId);
-          const formatted = JSON.stringify({ deployment_id: depId, event: inf.event, drift: obs.drift, metrics: obs.metrics }, null, 2);
-          setLiveIrisOutput(formatted);
-          setLiveIrisLogs(Array.isArray(obs.logs) ? obs.logs.slice(-8).map((x: any) => typeof x === "string" ? x : JSON.stringify(x)) : [JSON.stringify(inf.event)]);
-          setResult({
-            ok: true,
-            status: "200 · Live KServe / Backend (8100)",
-            latency: String(inf.event?.latency_ms ?? "live") + " ms",
-            response: formatted,
-            message: "Live Iris inference & observability fetched from http://127.0.0.1:8100.",
-          });
-        } catch (err) {
-          setResult({
-            ok: false,
-            status: "502 · Backend error",
-            latency: "—",
-            response: JSON.stringify({ error: err instanceof Error ? err.message : "Failed to call 8100" }, null, 2),
-            message: "Check that FastAPI control plane is running on http://127.0.0.1:8100.",
-          });
+  const [endpoint, setEndpoint] = useState("/api/inference");
+  const [models, setModels] = useState<PortalModel[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState<string>("unified-portal-iris-classifier");
+  const [model, setModel] = useState<string>("iris-classifier v1 (KServe V2)");
+  const [request, setRequest] = useState<string>('{\n  "sepal_length_cm": 5.1,\n  "sepal_width_cm": 3.5,\n  "petal_length_cm": 1.4,\n  "petal_width_cm": 0.2\n}');
+  const [result, setResult] = useState<{ok:boolean;status:string;latency:string;response:string;message:string}|null>(null);
+
+  const buildSampleForModel = (m: PortalModel): string => {
+    const obj: Record<string, number> = {};
+    for (const f of m.features || []) {
+      obj[f.name] = typeof f.default === "number" ? f.default : 0;
+    }
+    if (Object.keys(obj).length === 0) {
+      obj["f1"] = 0;
+      obj["f2"] = 0;
+    }
+    return JSON.stringify(obj, null, 2);
+  };
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const list = await fetchModels();
+        setModels(list);
+        const savedId = localStorage.getItem("mlops_selected_model_id");
+        const initial = list.find((x) => x.model_id === savedId) || list[0];
+        if (initial) {
+          setSelectedModelId(initial.model_id);
+          setModel(`${initial.name} (${initial.version})`);
+          setRequest(buildSampleForModel(initial));
         }
-      })();
-      return;
-    }try{const payload=JSON.parse(request);if(!payload||Array.isArray(payload)||typeof payload!=='object')throw new Error('Request must be a JSON object.');const required=['customer_id','income','credit_score'];const missing=required.filter(k=>!(k in payload));if(missing.length){setResult({ok:false,status:'400 · Validation failed',latency:'—',response:'{\n  "error": "missing_required_fields",\n  "fields": '+JSON.stringify(missing)+'\n}',message:`Missing required fields: ${missing.join(', ')}`});return;}if(typeof payload.income!=='number'||typeof payload.credit_score!=='number'){setResult({ok:false,status:'400 · Invalid types',latency:'—',response:'{\n  "error": "income and credit_score must be numbers"\n}',message:'income and credit_score must be numeric.'});return;}const score=Math.max(0.01,Math.min(0.99,0.18+(payload.credit_score<600?0.46:payload.credit_score<680?0.24:0.08)+(payload.income<40000?0.12:0)+(Number(payload.transaction_amount||0)>1000?0.1:0)));setResult({ok:true,status:'200 · Simulated',latency:'24 ms (simulated)',response:JSON.stringify({prediction:score>0.5?'high_risk':'low_risk',risk_probability:Number(score.toFixed(3)),model_version:model,endpoint,request_id:`REQ-MOCK-${Date.now().toString().slice(-6)}`,notice:'Illustrative mock prediction; no model was called.'},null,2),message:'JSON parsed and required fields passed. The prediction is simulated.'});}catch(e){setResult({ok:false,status:'400 · Invalid JSON',latency:'—',response:JSON.stringify({error:'invalid_json',detail:e instanceof Error?e.message:'Unable to parse request'},null,2),message:'Fix the JSON syntax and try again.'});}};
-  return <><PageHeader title="10. Inference Runtime" description="Validate a JSON payload and inspect a simulated prediction response, request status, latency and errors." badgeType="proposed"/><div className="notice">Mock inference only — no deployed model or network endpoint is called.</div><div className="panel form-panel"><div className="form-grid"><label>Endpoint<select value={endpoint} onChange={e=>setEndpoint(e.target.value)}>{['/risk/score-canary','/risk/score','/fraud/predict','/churn/predict'].map(x=><option key={x}>{x}</option>)}</select></label><label>Model version<select value={model} onChange={e=>setModel(e.target.value)}>{['iris-classifier v1 (KServe V2)', 'risk-model v3','risk-model v2','fraud-detector v3','churn-model v5'].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="grid2"><div><h3>JSON request</h3><textarea rows={14} style={{width:'100%',fontFamily:'monospace'}} value={request} onChange={e=>setRequest(e.target.value)}/><div className="actions"><button className="primary" onClick={run}><Zap size={15}/> Validate & simulate prediction</button><button className="secondary" onClick={()=>{setRequest('{\n  "customer_id": "C-10482",\n  "income": 84500,\n  "credit_score": 712\n}');setResult(null);}}>Reset sample</button></div></div><div><h3>Response</h3>{result?<><div className={`notice ${result.ok?'':'error'}`}><b>{result.status}</b><br/>{result.message}<br/>Latency: {result.latency}</div><pre className="run-logs" style={{minHeight:'250px'}}>{result.response}</pre></>:<pre className="run-logs" style={{minHeight:'250px'}}>Run JSON validation to display a simulated response here.</pre>}</div></div></div><div className="panel"><h2>Runtime checks</h2><ul className="check-list"><li>JSON syntax and object type</li><li>Required fields: customer_id, income, credit_score</li><li>Numeric types for income and credit_score</li><li>Response includes model version, endpoint and request ID</li><li>Latency and errors shown as simulated values</li></ul><h3>Deployment health check status</h3><div className="cards compact-cards">{[['Liveness','Process responds','Pass · simulated'],['Readiness','Model loaded','Pass · simulated'],['Sample inference','Request accepted','Pass · simulated'],['Response schema','Expected fields present','Pass · simulated']].map(x=><div className="card" key={x[0]}><small>{x[0]}</small><strong>{x[2]}</strong><span>{x[1]}</span></div>)}</div><p className="muted">A new model version can be validated beside the existing endpoint. Production traffic switching requires explicit routing and release controls; this screen does not contact a live endpoint.</p></div><InfoPanel questions={[{q:'Request validation:',a:'A real runtime should enforce a versioned request schema, types, ranges, authentication, payload-size limits and error contracts.'},{q:'Traceability:',a:'Log request ID, model version, timestamp, status and latency; apply privacy policy before retaining input payloads.'}]}/></>;
+      } catch {
+        // Keep default fallback when backend is unreachable
+      }
+    })();
+  }, []);
+
+  const activePortalModel = models.find((x) => x.model_id === selectedModelId) || null;
+  const schemaKeys = (activePortalModel?.features || []).map((f) => f.name);
+
+  const handleModelChange = (nextId: string) => {
+    setSelectedModelId(nextId);
+    localStorage.setItem("mlops_selected_model_id", nextId);
+    const found = models.find((x) => x.model_id === nextId);
+    if (found) {
+      setModel(`${found.name} (${found.version})`);
+      setRequest(buildSampleForModel(found));
+      setResult(null);
+    }
+  };
+
+  const run = () => {
+    void (async () => {
+      let parsed: Record<string, unknown>;
+      try {
+        const raw = JSON.parse(request);
+        if (!raw || Array.isArray(raw) || typeof raw !== "object") {
+          throw new Error("Request body must be a JSON object.");
+        }
+        parsed = raw as Record<string, unknown>;
+      } catch (e) {
+        setResult({
+          ok: false,
+          status: "400 · Invalid JSON",
+          latency: "—",
+          response: JSON.stringify({ error: "invalid_json", detail: e instanceof Error ? e.message : "Unable to parse request" }, null, 2),
+          message: "Fix the JSON syntax before running inference.",
+        });
+        return;
+      }
+
+      const requiredKeys = schemaKeys.length > 0 ? schemaKeys : Object.keys(parsed);
+      const missing = requiredKeys.filter((k) => !(k in parsed));
+      if (missing.length > 0) {
+        setResult({
+          ok: false,
+          status: "422 · Schema validation failed",
+          latency: "—",
+          response: JSON.stringify({ error: "missing_schema_features", missing_features: missing, expected_schema: requiredKeys }, null, 2),
+          message: `Missing required schema features: ${missing.join(", ")}`,
+        });
+        return;
+      }
+
+      const numericFeatures: Record<string, number> = {};
+      const nonNumeric: string[] = [];
+      for (const k of requiredKeys) {
+        const val = Number(parsed[k]);
+        if (Number.isNaN(val)) {
+          nonNumeric.push(k);
+        } else {
+          numericFeatures[k] = val;
+        }
+      }
+      if (nonNumeric.length > 0) {
+        setResult({
+          ok: false,
+          status: "422 · Type validation failed",
+          latency: "—",
+          response: JSON.stringify({ error: "non_numeric_features", invalid_fields: nonNumeric }, null, 2),
+          message: `Feature values must be numeric for: ${nonNumeric.join(", ")}`,
+        });
+        return;
+      }
+
+      try {
+        const targetModelId = activePortalModel?.model_id || selectedModelId || "unified-portal-iris-classifier";
+        const deps = await fetchDeployments();
+        let matchedDep = deps.find((d) => d.model_id === targetModelId);
+        if (!matchedDep) {
+          const created = await createDeployment({
+            model_id: targetModelId,
+            environment: activePortalModel?.environment || "Staging",
+            target_runtime: activePortalModel?.runtime || "KServe (Kubernetes)",
+            endpoint_url: "http://127.0.0.1:8080",
+            replicas: 1,
+          });
+          matchedDep = created.deployment;
+        }
+        localStorage.setItem("mlops_active_deployment_id", matchedDep.deployment_id);
+        const inf = await runInference({
+          deployment_id: matchedDep.deployment_id,
+          features: numericFeatures,
+          selected_features: requiredKeys,
+        });
+        let obs: ObservabilityResponse | null = null;
+        try {
+          obs = await fetchObservability(matchedDep.deployment_id);
+        } catch {
+          obs = null;
+        }
+        const formatted = JSON.stringify(
+          {
+            deployment_id: matchedDep.deployment_id,
+            model_id: targetModelId,
+            event: inf.event,
+            kserve_response: inf.kserve_response,
+            drift: obs?.drift ?? null,
+          },
+          null,
+          2
+        );
+        setResult({
+          ok: true,
+          status: `200 · Live Backend (8100 · ${inf.event?.source || "ok"})`,
+          latency: `${inf.event?.latency_ms ?? "live"} ms`,
+          response: formatted,
+          message: `Inference executed against ${matchedDep.deployment_id} using ${requiredKeys.length} validated features.`,
+        });
+      } catch (err) {
+        setResult({
+          ok: false,
+          status: "502 · Backend error",
+          latency: "—",
+          response: JSON.stringify({ error: err instanceof Error ? err.message : "Failed to call 8100" }, null, 2),
+          message: "Verify FastAPI is running on http://127.0.0.1:8100 and model/deployment exists.",
+        });
+      }
+    })();
+  };
+
+  return (
+    <>
+      <PageHeader title="10. Inference Runtime" description="Select a registered model, validate input features against its schema, and run live inference on Backend (8100)." badgeType="proposed"/>
+      <div className="panel form-panel">
+        <div className="form-grid">
+          <label>Inference route
+            <select value={endpoint} onChange={e => setEndpoint(e.target.value)}>
+              {["/api/inference", "/risk/score-canary", "/risk/score"].map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </label>
+          <label>Registered model
+            <select value={selectedModelId} onChange={e => handleModelChange(e.target.value)}>
+              {models.length > 0 ? (
+                models.map((m) => (
+                  <option key={m.model_id} value={m.model_id}>
+                    {m.name} ({m.version}) · {m.runtime}
+                  </option>
+                ))
+              ) : (
+                <option value="unified-portal-iris-classifier">iris-classifier v1 (KServe V2)</option>
+              )}
+            </select>
+          </label>
+        </div>
+        <div className="grid2">
+          <div>
+            <h3>JSON request ({schemaKeys.length > 0 ? schemaKeys.join(", ") : "dynamic schema"})</h3>
+            <textarea rows={14} style={{ width: "100%", fontFamily: "monospace" }} value={request} onChange={e => setRequest(e.target.value)} />
+            <div className="actions">
+              <button className="primary" onClick={run}><Zap size={15}/> Validate & run inference</button>
+              <button className="secondary" onClick={() => {
+                if (activePortalModel) {
+                  setRequest(buildSampleForModel(activePortalModel));
+                } else {
+                  setRequest('{\n  "sepal_length_cm": 5.1,\n  "sepal_width_cm": 3.5,\n  "petal_length_cm": 1.4,\n  "petal_width_cm": 0.2\n}');
+                }
+                setResult(null);
+              }}>Reset sample</button>
+            </div>
+          </div>
+          <div>
+            <h3>Response ({model})</h3>
+            {result ? (
+              <>
+                <div className={`notice ${result.ok ? "" : "error"}`}>
+                  <b>{result.status}</b><br/>
+                  {result.message}<br/>
+                  Latency: {result.latency}
+                </div>
+                <pre className="run-logs" style={{ minHeight: "250px" }}>{result.response}</pre>
+              </>
+            ) : (
+              <pre className="run-logs" style={{ minHeight: "250px" }}>Validate schema and run inference to display live backend output here.</pre>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <h2>Schema & runtime checks</h2>
+        <ul className="check-list">
+          <li>Valid JSON object payload</li>
+          <li>Required schema keys: {schemaKeys.length > 0 ? schemaKeys.join(", ") : "Loaded dynamically from /api/models"}</li>
+          <li>Numeric feature values coerced and verified before POST /api/inference</li>
+          <li>Automatic deployment lookup or creation on http://127.0.0.1:8100</li>
+        </ul>
+      </div>
+      <InfoPanel questions={[
+        { q: "Request validation:", a: "Payload keys and numeric types are validated against the selected model's registered feature schema before calling /api/inference." },
+        { q: "Traceability:", a: "Each inference event records deployment_id, model_id, features_used, prediction, mapped_labels, and latency_ms." },
+      ]}/>
+    </>
+  );
 }
+
 function RuntimePerformance() { return <RichLifecyclePage title="11. Runtime Performance" description="Review operational signals such as traffic, latency, errors and resource utilization." badgeType="proposed" metrics={[["Availability","99.97%","30-day illustrative window"],["P95 latency","118 ms","Target < 200 ms"],["Error rate","0.06%","Target < 0.10%"],["CPU utilization","64%","Average across replicas"]]} columns={[{key:'service',label:'Service'},{key:'requests',label:'Requests/min'},{key:'p50',label:'P50'},{key:'p95',label:'P95'},{key:'errors',label:'Error rate'},{key:'status',label:'Status'}]} rows={[{service:'risk-model-v2',requests:'18,420','p50':'72 ms',p95:'118 ms',errors:'0.03%',status:'Healthy'},{service:'risk-model-v3-canary',requests:'2,140','p50':'81 ms',p95:'126 ms',errors:'0.05%',status:'Healthy'},{service:'fraud-detector-v3',requests:'5,800','p50':'310 ms',p95:'847 ms',errors:'0.42%',status:'Warning'}]} notes={[{q:'Operational metrics:',a:'Prometheus only exposes metrics that are instrumented and scraped. Grafana is optional for dashboards; the portal can query Prometheus for its own charts.'},{q:'Not model quality:',a:'Latency, throughput, uptime and HTTP errors are operational signals. Accuracy and predictive quality require labelled outcomes or a justified proxy.'}]}/>; }
 function RetrainingLoop() {
   const [trigger,setTrigger]=useState('Performance degradation'); const [threshold,setThreshold]=useState('MAE > 15 or configured policy breach'); const [featureVersion,setFeatureVersion]=useState('customer_risk_features v2.0'); const [dataset,setDataset]=useState('DS-104 · customer-risk v1.4'); const [labels,setLabels]=useState('Available'); const [message,setMessage]=useState('');

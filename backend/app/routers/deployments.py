@@ -69,3 +69,75 @@ async def deploy_model(req: DeployModelRequest) -> dict[str, Any]:
     state["deployments"].insert(0, record)
     save_state(state)
     return {"deployment": record, "health": health}
+
+
+import hashlib
+import json
+from pathlib import Path as _StorePath
+from fastapi import File as _File, Form as _Form, UploadFile as _UploadFile
+
+UPLOAD_MODEL_STORE_DIR = _StorePath(r"D:\mlops-unified-portal-demo\data\models")
+
+
+@router.post("/models/upload")
+async def upload_model(
+    name: str = _Form(...),
+    version: str = _Form("v1"),
+    environment: str = _Form("Staging"),
+    runtime: str = _Form("sklearn-pickle"),
+    features_json: str = _Form("[\"f1\", \"f2\"]"),
+    class_labels_json: str = _Form("{}"),
+    file: _UploadFile = _File(...),
+) -> dict[str, Any]:
+    state = ensure_state()
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded artifact file is empty.")
+
+    try:
+        parsed_features = json.loads(features_json)
+        if not isinstance(parsed_features, list) or not parsed_features:
+            raise ValueError("features_json must be a non-empty JSON list.")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid features_json: {exc}") from exc
+
+    try:
+        parsed_labels = json.loads(class_labels_json) if class_labels_json.strip() else {}
+        if not isinstance(parsed_labels, dict):
+            raise ValueError("class_labels_json must be a JSON object.")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid class_labels_json: {exc}") from exc
+
+    digest_short = hashlib.sha256(raw_bytes).hexdigest()[:8]
+    safe_slug = "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-") or "model"
+    model_id = f"{safe_slug}-{digest_short}"
+
+    target_dir = UPLOAD_MODEL_STORE_DIR / model_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    artifact_name = _StorePath(file.filename or "model.pkl").name
+    artifact_path = target_dir / artifact_name
+    artifact_path.write_bytes(raw_bytes)
+
+    normalized_features = [
+        item
+        if isinstance(item, dict) and "name" in item
+        else {"name": str(item), "default": 0.0, "selected": True}
+        for item in parsed_features
+    ]
+
+    record = {
+        "model_id": model_id,
+        "name": name,
+        "version": version,
+        "environment": environment,
+        "runtime": runtime,
+        "status": "Registered",
+        "artifact_uri": str(artifact_path),
+        "features": normalized_features,
+        "class_labels": {str(k): str(v) for k, v in parsed_labels.items()},
+    }
+
+    state["models"] = [m for m in state["models"] if m["model_id"] != model_id]
+    state["models"].insert(0, record)
+    save_state(state)
+    return {"model": record}

@@ -35,3 +35,12 @@ def health() -> dict[str, str]:
 app.include_router(deployments.router)
 app.include_router(inference.router)
 app.include_router(observability.router)
+
+
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+
+@app.get("/metrics")
+def metrics() -> Response:
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

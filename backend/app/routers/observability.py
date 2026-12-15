@@ -22,10 +22,12 @@ async def get_observability(
         raise HTTPException(status_code=404, detail=f"Deployment '{deployment_id}' not found.")
 
     events = [e for e in state["inference_events"] if e["deployment_id"] == deployment_id][:tail]
+    model_obj = next((m for m in state.get("models", []) if m.get("model_id") == dep["model_id"]), None)
     snapshot = await build_observability_snapshot(
         deployment_id=dep["deployment_id"],
         model_id=dep["model_id"],
         recent_events=events,
+        model_features=(model_obj or {}).get("features"),
     )
 
     pod_logs = get_kserve_pod_logs(dep["kserve_model_name"], tail=tail)

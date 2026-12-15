@@ -134,3 +134,30 @@ export async function fetchObservability(deploymentId: string): Promise<Observab
   if (!res.ok) throw new Error(data.detail || `Observability load failed (${res.status})`);
   return data;
 }
+
+export async function uploadModel(payload: {
+  name: string;
+  version?: string;
+  environment?: string;
+  runtime?: string;
+  featuresJson: string;
+  classLabelsJson?: string;
+  file: File;
+}): Promise<{ model: PortalModel }> {
+  const form = new FormData();
+  form.append("name", payload.name);
+  form.append("version", payload.version ?? "v1");
+  form.append("environment", payload.environment ?? "Staging");
+  form.append("runtime", payload.runtime ?? "sklearn-pickle");
+  form.append("features_json", payload.featuresJson);
+  form.append("class_labels_json", payload.classLabelsJson ?? "{}");
+  form.append("file", payload.file);
+
+  const res = await fetch(`${API_BASE}/api/models/upload`, {
+    method: "POST",
+    body: form,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || `Upload failed (${res.status})`);
+  return data;
+}
